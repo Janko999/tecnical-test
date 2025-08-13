@@ -1,0 +1,233 @@
+---
+- name: Install Application Stack on EC2
+  hosts: app_servers
+  become: yes
+  vars:
+    nodejs_version: "18.x"
+    python_version: "3.11"
+    
+  tasks:
+    - name: Update package cache
+      apt:
+        update_cache: yes
+        cache_valid_time: 3600
+        
+    - name: Install system dependencies
+      apt:
+        name:
+          - curl
+          - wget
+          - git
+          - unzip
+          - software-properties-common
+          - apt-transport-https
+          - ca-certificates
+          - gnupg
+          - lsb-release
+          - build-essential
+          - python3-pip
+          - python3-venv
+          - nginx
+          - supervisor
+        state: present
+        
+    - name: Install NodeJS
+      block:
+        - name: Add NodeSource repository
+          shell: |
+            curl -fsSL https://deb.nodesource.com/setup_{{ nodejs_version }} | sudo -E bash -
+          args:
+            creates: /etc/apt/sources.list.d/nodesource.list
+            
+        - name: Install NodeJS
+          apt:
+            name: nodejs
+            state: present
+            update_cache: yes
+            
+        - name: Install npm packages globally
+          npm:
+            name:
+              - pm2
+              - yarn
+            global: yes
+            
+    - name: Install Python dependencies
+      pip:
+        name:
+          - flask
+          - gunicorn
+          - redis
+          - pymongo
+          - elasticsearch
+          - prometheus_client
+        state: present
+        
+    - name: Install PHP and extensions
+      apt:
+        name:
+          - php8.1
+          - php8.1-fpm
+          - php8.1-mysql
+          - php8.1-curl
+          - php8.1-json
+          - php8.1-mbstring
+          - php8.1-xml
+          - php8.1-zip
+        state: present
+        
+    - name: Install Docker
+      block:
+        - name: Add Docker GPG key
+          apt_key:
+            url: https://download.docker.com/linux/ubuntu/gpg
+            state: present
+            
+        - name: Add Docker repository
+          apt_repository:
+            repo: "deb [arch=amd64] https://download.docker.com/linux/ubuntu {{ ansible_distribution_release }} stable"
+            state: present
+            
+        - name: Install Docker
+          apt:
+            name:
+              - docker-ce
+              - docker-ce-cli
+              - containerd.io
+              - docker-buildx-plugin
+              - docker-compose-plugin
+            state: present
+            update_cache: yes
+            
+        - name: Add ubuntu user to docker group
+          user:
+            name: ubuntu
+            groups: docker
+            append: yes
+            
+    - name: Install Kubernetes tools
+      block:
+        - name: Download kubectl
+          get_url:
+            url: https://dl.k8s.io/release/v1.28.0/bin/linux/amd64/kubectl
+            dest: /usr/local/bin/kubectl
+            mode: '0755'
+            
+        - name: Download Helm
+          get_url:
+            url: https://get.helm.sh/helm-v3.12.0-linux-amd64.tar.gz
+            dest: /tmp/helm.tar.gz
+            mode: '0644'
+            
+        - name: Extract Helm
+          unarchive:
+            src: /tmp/helm.tar.gz
+            dest: /tmp/
+            remote_src: yes
+            
+        - name: Install Helm
+          copy:
+            src: /tmp/linux-amd64/helm
+            dest: /usr/local/bin/helm
+            mode: '0755'
+            remote_src: yes
+            
+    - name: Install Rancher
+      block:
+        - name: Add Rancher repository
+          shell: |
+            helm repo add rancher-latest https://releases.rancher.com/server-charts/latest
+            helm repo update
+          args:
+            creates: /root/.cache/helm/repository/rancher-latest.yaml
+            
+        - name: Create namespace for Rancher
+          kubernetes.core.k8s:
+            state: present
+            definition:
+              apiVersion: v1
+              kind: Namespace
+              metadata:
+                name: cattle-system
+                
+        - name: Install Rancher
+          kubernetes.core.k8s:
+            state: present
+            definition:
+              apiVersion: v1
+              kind: ServiceAccount
+              metadata:
+                name: rancher
+                namespace: cattle-system
+                
+    - name: Install monitoring stack
+      block:
+        - name: Create monitoring namespace
+          kubernetes.core.k8s:
+            state: present
+            definition:
+              apiVersion: v1
+              kind: Namespace
+              metadata:
+                name: monitoring
+                
+        - name: Add Prometheus repository
+          shell: |
+            helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+            helm repo update
+          args:
+            creates: /root/.cache/helm/repository/prometheus-community.yaml
+            
+        - name: Install Prometheus
+          kubernetes.core.k8s:
+            state: present
+            definition:
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: prometheus-config
+                namespace: monitoring
+              data:
+                prometheus.yml: |
+                  global:
+                    scrape_interval: 15s
+                  scrape_configs:
+                    - job_name: 'kubernetes-pods'
+                      kubernetes_sd_configs:
+                        - role: pod
+                      relabel_configs:
+                        - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
+                          action: keep
+                          regex: true
+                          
+    - name: Configure Nginx
+      template:
+        src: nginx.conf.j2
+        dest: /etc/nginx/sites-available/kriyadocs
+        mode: '0644'
+      notify: restart nginx
+      
+    - name: Enable Nginx site
+      file:
+        src: /etc/nginx/sites-available/kriyadocs
+        dest: /etc/nginx/sites-enabled/kriyadocs
+        state: link
+      notify: restart nginx
+      
+    - name: Configure Supervisor
+      template:
+        src: supervisord.conf.j2
+        dest: /etc/supervisor/conf.d/kriyadocs.conf
+        mode: '0644'
+      notify: restart supervisor
+      
+  handlers:
+    - name: restart nginx
+      service:
+        name: nginx
+        state: restarted
+        
+    - name: restart supervisor
+      service:
+        name: supervisor
+        state: restarted

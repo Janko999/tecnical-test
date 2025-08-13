@@ -1,0 +1,175 @@
+pipeline {
+    agent any
+    
+    environment {
+        AWS_REGION = 'us-west-2'
+        KUBECONFIG = '/var/jenkins_home/.kube/config'
+        DOCKER_REGISTRY = 'your-registry.com'
+        IMAGE_TAG = "${env.BUILD_NUMBER}"
+    }
+    
+    stages {
+        stage('Checkout') {
+            steps {
+                checkout scm
+                script {
+                    // Checkout application repositories
+                    dir('nodejs-app') {
+                        git url: 'https://github.com/your-org/nodejs-app.git', branch: 'main'
+                    }
+                    dir('python-app') {
+                        git url: 'https://github.com/your-org/python-app.git', branch: 'main'
+                    }
+                    dir('php-app') {
+                        git url: 'https://github.com/your-org/php-app.git', branch: 'main'
+                    }
+                }
+            }
+        }
+        
+        stage('Build & Test') {
+            parallel {
+                stage('NodeJS App') {
+                    steps {
+                        dir('nodejs-app') {
+                            sh 'npm install'
+                            sh 'npm run test'
+                            sh 'npm run build'
+                        }
+                    }
+                }
+                stage('Python App') {
+                    steps {
+                        dir('python-app') {
+                            sh 'python3 -m venv venv'
+                            sh 'source venv/bin/activate && pip install -r requirements.txt'
+                            sh 'source venv/bin/activate && python -m pytest'
+                        }
+                    }
+                }
+                stage('PHP App') {
+                    steps {
+                        dir('php-app') {
+                            sh 'composer install'
+                            sh 'vendor/bin/phpunit'
+                        }
+                    }
+                }
+            }
+        }
+        
+        stage('Build Docker Images') {
+            parallel {
+                stage('NodeJS Image') {
+                    steps {
+                        dir('nodejs-app') {
+                            sh "docker build -t ${DOCKER_REGISTRY}/nodejs-app:${IMAGE_TAG} ."
+                            sh "docker push ${DOCKER_REGISTRY}/nodejs-app:${IMAGE_TAG}"
+                        }
+                    }
+                }
+                stage('Python Image') {
+                    steps {
+                        dir('python-app') {
+                            sh "docker build -t ${DOCKER_REGISTRY}/python-app:${IMAGE_TAG} ."
+                            sh "docker push ${DOCKER_REGISTRY}/python-app:${IMAGE_TAG}"
+                        }
+                    }
+                }
+                stage('PHP Image') {
+                    steps {
+                        dir('php-app') {
+                            sh "docker build -t ${DOCKER_REGISTRY}/php-app:${IMAGE_TAG} ."
+                            sh "docker push ${DOCKER_REGISTRY}/php-app:${IMAGE_TAG}"
+                        }
+                    }
+                }
+            }
+        }
+        
+        stage('Deploy to EC2') {
+            steps {
+                script {
+                    // Deploy to EC2 using Ansible
+                    sh 'ansible-playbook -i inventory.ini playbooks/deploy-to-ec2.yml --extra-vars "image_tag=${IMAGE_TAG}"'
+                }
+            }
+        }
+        
+        stage('Deploy to Kubernetes') {
+            steps {
+                script {
+                    // Update Helm charts with new image tags
+                    sh "helm upgrade --install kriyadocs-app ./kubernetes/helm-charts/app --set nodejs.image.tag=${IMAGE_TAG} --set python.image.tag=${IMAGE_TAG} --set php.image.tag=${IMAGE_TAG}"
+                }
+            }
+        }
+        
+        stage('Health Check') {
+            steps {
+                script {
+                    // Wait for deployment to be ready
+                    sh 'kubectl wait --for=condition=available --timeout=300s deployment/kriyadocs-app'
+                    
+                    // Run health checks
+                    sh '''
+                        # Check application endpoints
+                        curl -f http://localhost:3000/health || exit 1
+                        curl -f http://localhost:5000/health || exit 1
+                        curl -f http://localhost:8000/health || exit 1
+                        
+                        # Check Kubernetes pods
+                        kubectl get pods -l app=kriyadocs-app
+                        
+                        # Check Prometheus metrics
+                        curl -f http://localhost:9090/-/healthy || exit 1
+                    '''
+                }
+            }
+        }
+        
+        stage('Integration Tests') {
+            steps {
+                script {
+                    // Run integration tests
+                    sh 'cd tests && npm install && npm run test:integration'
+                }
+            }
+        }
+        
+        stage('Update Rancher') {
+            steps {
+                script {
+                    // Update Rancher UI with new deployment info
+                    sh '''
+                        kubectl patch deployment kriyadocs-app -p '{"spec":{"template":{"metadata":{"annotations":{"deployment.kubernetes.io/revision":"${BUILD_NUMBER}"}}}}}'
+                    '''
+                }
+            }
+        }
+    }
+    
+    post {
+        always {
+            // Cleanup
+            sh 'docker system prune -f'
+            sh 'kubectl get events --sort-by=.metadata.creationTimestamp | tail -20'
+        }
+        success {
+            // Notify success
+            echo 'Deployment completed successfully!'
+            sh '''
+                echo "Deployment ${BUILD_NUMBER} completed at $(date)" >> deployment.log
+                kubectl get pods -l app=kriyadocs-app -o wide
+            '''
+        }
+        failure {
+            // Rollback on failure
+            script {
+                echo 'Deployment failed, rolling back...'
+                sh 'helm rollback kriyadocs-app'
+                sh 'kubectl get events --sort-by=.metadata.creationTimestamp | tail -20'
+            }
+        }
+    }
+}

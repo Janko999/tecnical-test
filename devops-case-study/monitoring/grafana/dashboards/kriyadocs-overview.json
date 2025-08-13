@@ -1,0 +1,225 @@
+{
+  "dashboard": {
+    "id": null,
+    "title": "Kriyadocs Application Overview",
+    "tags": ["kriyadocs", "overview", "applications"],
+    "style": "dark",
+    "timezone": "browser",
+    "panels": [
+      {
+        "id": 1,
+        "title": "Application Health Status",
+        "type": "stat",
+        "targets": [
+          {
+            "expr": "up{job=\"nodejs-app\"}",
+            "legendFormat": "NodeJS App"
+          },
+          {
+            "expr": "up{job=\"python-app\"}",
+            "legendFormat": "Python App"
+          },
+          {
+            "expr": "up{job=\"php-app\"}",
+            "legendFormat": "PHP App"
+          }
+        ],
+        "fieldConfig": {
+          "defaults": {
+            "color": {
+              "mode": "thresholds"
+            },
+            "thresholds": {
+              "steps": [
+                {"color": "red", "value": 0},
+                {"color": "green", "value": 1}
+              ]
+            }
+          }
+        },
+        "gridPos": {"h": 8, "w": 12, "x": 0, "y": 0}
+      },
+      {
+        "id": 2,
+        "title": "HTTP Request Rate",
+        "type": "graph",
+        "targets": [
+          {
+            "expr": "rate(http_requests_total{job=\"nodejs-app\"}[5m])",
+            "legendFormat": "NodeJS - {{method}} {{status}}"
+          },
+          {
+            "expr": "rate(http_requests_total{job=\"python-app\"}[5m])",
+            "legendFormat": "Python - {{method}} {{status}}"
+          },
+          {
+            "expr": "rate(http_requests_total{job=\"php-app\"}[5m])",
+            "legendFormat": "PHP - {{method}} {{status}}"
+          }
+        ],
+        "yAxes": [
+          {
+            "label": "Requests per second",
+            "unit": "reqps"
+          }
+        ],
+        "gridPos": {"h": 8, "w": 12, "x": 12, "y": 0}
+      },
+      {
+        "id": 3,
+        "title": "Response Time",
+        "type": "graph",
+        "targets": [
+          {
+            "expr": "histogram_quantile(0.95, rate(http_request_duration_seconds_bucket{job=\"nodejs-app\"}[5m]))",
+            "legendFormat": "NodeJS - 95th percentile"
+          },
+          {
+            "expr": "histogram_quantile(0.95, rate(http_request_duration_seconds_bucket{job=\"python-app\"}[5m]))",
+            "legendFormat": "Python - 95th percentile"
+          },
+          {
+            "expr": "histogram_quantile(0.95, rate(http_request_duration_seconds_bucket{job=\"php-app\"}[5m]))",
+            "legendFormat": "PHP - 95th percentile"
+          }
+        ],
+        "yAxes": [
+          {
+            "label": "Response time",
+            "unit": "s"
+          }
+        ],
+        "gridPos": {"h": 8, "w": 12, "x": 0, "y": 8}
+      },
+      {
+        "id": 4,
+        "title": "Error Rate",
+        "type": "graph",
+        "targets": [
+          {
+            "expr": "rate(http_requests_total{job=\"nodejs-app\", status=~\"5..\"}[5m])",
+            "legendFormat": "NodeJS - 5xx errors"
+          },
+          {
+            "expr": "rate(http_requests_total{job=\"python-app\", status=~\"5..\"}[5m])",
+            "legendFormat": "Python - 5xx errors"
+          },
+          {
+            "expr": "rate(http_requests_total{job=\"php-app\", status=~\"5..\"}[5m])",
+            "legendFormat": "PHP - 5xx errors"
+          }
+        ],
+        "yAxes": [
+          {
+            "label": "Errors per second",
+            "unit": "reqps"
+          }
+        ],
+        "gridPos": {"h": 8, "w": 12, "x": 12, "y": 8}
+      },
+      {
+        "id": 5,
+        "title": "Container Resource Usage",
+        "type": "graph",
+        "targets": [
+          {
+            "expr": "rate(container_cpu_usage_seconds_total{container=~\"nodejs-app|python-app|php-app\"}[5m])",
+            "legendFormat": "{{container}} - CPU"
+          },
+          {
+            "expr": "container_memory_usage_bytes{container=~\"nodejs-app|python-app|php-app\"} / 1024 / 1024",
+            "legendFormat": "{{container}} - Memory (MB)"
+          }
+        ],
+        "yAxes": [
+          {
+            "label": "CPU usage / Memory (MB)",
+            "unit": "short"
+          }
+        ],
+        "gridPos": {"h": 8, "w": 12, "x": 0, "y": 16}
+      },
+      {
+        "id": 6,
+        "title": "Database Connections",
+        "type": "graph",
+        "targets": [
+          {
+            "expr": "mongodb_connections{job=\"mongodb\"}",
+            "legendFormat": "MongoDB - {{state}}"
+          },
+          {
+            "expr": "redis_connected_clients{job=\"redis\"}",
+            "legendFormat": "Redis - Connected clients"
+          },
+          {
+            "expr": "elasticsearch_http_current_open{job=\"elasticsearch\"}",
+            "legendFormat": "ElasticSearch - Open connections"
+          }
+        ],
+        "yAxes": [
+          {
+            "label": "Connections",
+            "unit": "short"
+          }
+        ],
+        "gridPos": {"h": 8, "w": 12, "x": 12, "y": 16}
+      },
+      {
+        "id": 7,
+        "title": "Host System Metrics",
+        "type": "graph",
+        "targets": [
+          {
+            "expr": "100 - (avg by (instance) (irate(node_cpu_seconds_total{mode=\"idle\"}[5m])) * 100)",
+            "legendFormat": "{{instance}} - CPU usage %"
+          },
+          {
+            "expr": "(node_memory_MemTotal_bytes - node_memory_MemAvailable_bytes) / node_memory_MemTotal_bytes * 100",
+            "legendFormat": "{{instance}} - Memory usage %"
+          },
+          {
+            "expr": "node_filesystem_avail_bytes{mountpoint=\"/\"} / node_filesystem_size_bytes{mountpoint=\"/\"} * 100",
+            "legendFormat": "{{instance}} - Disk usage %"
+          }
+        ],
+        "yAxes": [
+          {
+            "label": "Percentage",
+            "unit": "percent"
+          }
+        ],
+        "gridPos": {"h": 8, "w": 12, "x": 0, "y": 24}
+      },
+      {
+        "id": 8,
+        "title": "Network I/O",
+        "type": "graph",
+        "targets": [
+          {
+            "expr": "rate(node_network_receive_bytes_total{device!=\"lo\"}[5m])",
+            "legendFormat": "{{instance}} - {{device}} - Receive"
+          },
+          {
+            "expr": "rate(node_network_transmit_bytes_total{device!=\"lo\"}[5m])",
+            "legendFormat": "{{instance}} - {{device}} - Transmit"
+          }
+        ],
+        "yAxes": [
+          {
+            "label": "Bytes per second",
+            "unit": "Bps"
+          }
+        ],
+        "gridPos": {"h": 8, "w": 12, "x": 12, "y": 24}
+      }
+    ],
+    "time": {
+      "from": "now-1h",
+      "to": "now"
+    },
+    "refresh": "30s",
+    "schemaVersion": 27,
+    "version": 1
+  }
+}
